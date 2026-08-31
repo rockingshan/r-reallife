@@ -2,6 +2,7 @@ library(tidyverse)
 library(dplyr)
 library(openxlsx)
 library(stringr)
+library(readxl)
 
 
 active_to_msr_format <- function() {
@@ -53,7 +54,86 @@ active_to_msr_format <- function() {
     group_by(LCO_CITY, Broadcaster.Name, Plan.Name, SERVICE_NAME) %>%
     summarise(Active.Cust = n())
 
-  return(listActiveCount)
+  # This is deliberately calculated before the broadcaster mapping: a customer
+  # with more than one subscribed service must still be counted only once.
+  citySubscriberCount = list_active1 %>%
+    mutate(
+      LCO_CITY = na_if(str_trim(as.character(LCO_CITY)), ""),
+      CUSTOMER_NBR = na_if(str_trim(as.character(CUSTOMER_NBR)), "")
+    ) %>%
+    filter(!is.na(LCO_CITY), !is.na(CUSTOMER_NBR)) %>%
+    distinct(LCO_CITY, CUSTOMER_NBR) %>%
+    count(LCO_CITY, name = "Unique.Subscribers")
+
+  return(list(
+    msr = listActiveCount,
+    city_subscribers = citySubscriberCount
+  ))
+}
+
+# The box-count file is normally named .XLS, even though it is an .xlsx file.
+# read_xlsx() is used intentionally so that it can read that file correctly.
+read_box_count_targets <- function() {
+  message("Select the state HD/SD box-count workbook for weekly reconciliation.")
+  box_count_file <- file.choose()
+  box_count_raw <- readxl::read_xlsx(box_count_file, col_names = FALSE)
+
+  if (nrow(box_count_raw) < 3 || ncol(box_count_raw) < 6) {
+    stop("The box-count workbook must contain HD/SD rows and four weekly count columns.")
+  }
+
+  weekly_values <- box_count_raw[-c(1, 2), 3:6, drop = FALSE] %>%
+    mutate(across(everything(), ~ suppressWarnings(as.numeric(.x))))
+  targets <- colSums(weekly_values, na.rm = TRUE)
+
+  if (any(is.na(targets)) || any(targets <= 0)) {
+    stop("Could not calculate valid weekly totals from columns C:F of the box-count workbook.")
+  }
+
+  names(targets) <- c(
+    "No.of.Subs.On.7th.Day",
+    "No.of.Subs.On.14th.Day",
+    "No.of.Subs.On.21st.Day",
+    "No.of.Subs.On.28th.Day"
+  )
+  targets
+}
+
+# Reconciles a weekly city total exactly to the corresponding box-count total.
+# Whole subscribers are apportioned proportionally; any rounding remainder is
+# assigned at random, weighted towards the larger cities.
+reconcile_city_counts <- function(city_counts, target_total) {
+  current_total <- sum(city_counts)
+  difference <- as.integer(round(target_total - current_total))
+
+  if (difference == 0) {
+    return(as.integer(city_counts))
+  }
+  if (length(city_counts) == 0 || current_total == 0) {
+    stop("Cannot reconcile a non-zero difference because there are no city subscriber counts.")
+  }
+  if (difference < 0 && abs(difference) > current_total) {
+    stop("The box-count target is below zero after reconciliation.")
+  }
+
+  adjustment_size <- abs(difference)
+  base_adjustment <- floor(adjustment_size * city_counts / current_total)
+  remaining_adjustment <- adjustment_size - sum(base_adjustment)
+
+  if (remaining_adjustment > 0) {
+    # For subtraction, retain capacity so no city can become negative.
+    weights <- if (difference > 0) city_counts else city_counts - base_adjustment
+    eligible <- which(weights > 0)
+    selected <- sample(
+      eligible,
+      size = remaining_adjustment,
+      replace = FALSE,
+      prob = weights[eligible]
+    )
+    base_adjustment[selected] <- base_adjustment[selected] + 1
+  }
+
+  as.integer(city_counts + sign(difference) * base_adjustment)
 }
 ###Single cas code pack names from gdrive
 #bouquet_names = read.csv(sprintf(
@@ -70,14 +150,64 @@ singlepack_28 = read.csv(file.choose())
 
 bundles = read.csv(file.choose()) #import bundle plans alacarte file MQ folder
 
-msrAll7th = active_to_msr_format()
+active7th = active_to_msr_format()
+msrAll7th = active7th$msr
 colnames(msrAll7th)[5] <- 'No.of.Subs.On.7th.Day'
-msrAll14th = active_to_msr_format()
+active14th = active_to_msr_format()
+msrAll14th = active14th$msr
 colnames(msrAll14th)[5] <- 'No.of.Subs.On.14th.Day'
-msrAll21th = active_to_msr_format()
+active21th = active_to_msr_format()
+msrAll21th = active21th$msr
 colnames(msrAll21th)[5] <- 'No.of.Subs.On.21st.Day'
-msrAll28th = active_to_msr_format()
+active28th = active_to_msr_format()
+msrAll28th = active28th$msr
 colnames(msrAll28th)[5] <- 'No.of.Subs.On.28th.Day'
+
+# LCO_CITY-wise unique CUSTOMER_NBR count for each weekly active file.
+# The selected state HD/SD box-count workbook provides the four target totals.
+citySubscriberCounts = reduce(
+  list(
+    active7th$city_subscribers,
+    active14th$city_subscribers,
+    active21th$city_subscribers,
+    active28th$city_subscribers
+  ),
+  full_join,
+  by = "LCO_CITY"
+)
+colnames(citySubscriberCounts) <- c(
+  "LCO_CITY",
+  "No.of.Subs.On.7th.Day",
+  "No.of.Subs.On.14th.Day",
+  "No.of.Subs.On.21st.Day",
+  "No.of.Subs.On.28th.Day"
+)
+citySubscriberCounts[is.na(citySubscriberCounts)] <- 0
+
+boxCountTargets = read_box_count_targets()
+weeklyColumns = names(boxCountTargets)
+for (weeklyColumn in weeklyColumns) {
+  citySubscriberCounts[[weeklyColumn]] <- reconcile_city_counts(
+    citySubscriberCounts[[weeklyColumn]],
+    boxCountTargets[[weeklyColumn]]
+  )
+}
+
+if (!all(colSums(citySubscriberCounts[weeklyColumns]) == boxCountTargets)) {
+  stop("LCO_CITY reconciliation failed: weekly totals do not match the box-count workbook.")
+}
+
+citySubscriberCounts = citySubscriberCounts %>%
+  arrange(LCO_CITY)
+
+# Add a final column-wise total row; do not calculate a total for each city.
+citySubscriberCounts = bind_rows(
+  citySubscriberCounts,
+  tibble(
+    LCO_CITY = "Total",
+    !!!as.list(colSums(citySubscriberCounts[weeklyColumns]))
+  )
+)
 
 ##plan name replaced if changes done mid month. check end of script for the finction body
 #msrAll28th <- clean_plan_and_service_names(msrAll28th)
@@ -394,7 +524,7 @@ writeData(wb1, "Bouquet", as.data.frame(msrBouqRpt))
 addWorksheet(wb1, "Alacarte")
 writeData(wb1, "Alacarte", as.data.frame(msrAlaRpt))
 
-saveWorkbook(wb1, "Output/MSR_Report_all_July26.xlsx", overwrite = TRUE)
+saveWorkbook(wb1, "Output/MSR_Report_all_August26.xlsx", overwrite = TRUE)
 
 
 # -------- Planwise --------
@@ -406,7 +536,7 @@ writeData(wb2, "Bouquet", as.data.frame(msrBouqRptPlan))
 addWorksheet(wb2, "Alacarte")
 writeData(wb2, "Alacarte", as.data.frame(msrAlaRptPlan))
 
-saveWorkbook(wb2, "Output/MSR_Report_Planwise_all_July26.xlsx", overwrite = TRUE)
+saveWorkbook(wb2, "Output/MSR_Report_Planwise_all_August26.xlsx", overwrite = TRUE)
 
 
 # -------- Areawise --------
@@ -418,197 +548,28 @@ writeData(wb3, "Area_Bouquet", as.data.frame(msrBouqAreaRpt))
 addWorksheet(wb3, "Area_Alacarte")
 writeData(wb3, "Area_Alacarte", as.data.frame(msrAlaAreaRpt))
 
-saveWorkbook(wb3, "Output/MSR_Report_Areawise_all_July26.xlsx", overwrite = TRUE)
+saveWorkbook(wb3, "Output/MSR_Report_Areawise_all_August26.xlsx", overwrite = TRUE)
 
 
+# -------- LCO_CITY-wise unique active subscribers --------
+wb4 <- createWorkbook()
+addWorksheet(wb4, "LCO_CITY_Unique_Subs")
+writeData(wb4, "LCO_CITY_Unique_Subs", as.data.frame(citySubscriberCounts))
 
-
-
-
-
-
-
-
-####For IPTV Reporting####
-iptvreport = read.csv(file.choose())
-colnames(iptvreport) <- c(
-  "Plan.Name",
-  "Code",
-  "No.of.Subs.On.7th.Day",
-  "No.of.Subs.On.14th.Day.14TH_DAY",
-  "No.of.Subs.On.21st.Day",
-  "No.of.Subs.On.28th.Day.28TH_DAY"
-)
-iptvreport = iptvreport %>%
-  group_by(Code) %>%
-  summarise(across(contains("Subs"), \(x) sum(x, na.rm = TRUE)))
-singlepack_7 = read.csv(file.choose())
-singlepack_14 = read.csv(file.choose())
-singlepack_21 = read.csv(file.choose())
-singlepack_28 = read.csv(file.choose())
-
-iptv_nw_7 = iptvreport %>% select(Code, No.of.Subs.On.7th.Day) %>% unique()
-iptv_nw_14 = iptvreport %>%
-  select(Code, No.of.Subs.On.14th.Day.14TH_DAY) %>%
-  unique()
-iptv_nw_21 = iptvreport %>% select(Code, No.of.Subs.On.21st.Day) %>% unique()
-iptv_nw_28 = iptvreport %>%
-  select(Code, No.of.Subs.On.28th.Day.28TH_DAY) %>%
-  unique()
-
-iptv_nw_7_pk = merge(iptv_nw_7, singlepack_7, all.y = T) %>%
-  unique() %>%
-  unite(combined, c('Code', 'Bouquet'), sep = "|")
-iptv_nw_14_pk = merge(iptv_nw_14, singlepack_14, all.y = F) %>%
-  unique() %>%
-  unite(combined, c('Code', 'Bouquet'), sep = "|")
-iptv_nw_21_pk = merge(iptv_nw_21, singlepack_21, all.y = F) %>%
-  unique() %>%
-  unite(combined, c('Code', 'Bouquet'), sep = "|")
-iptv_nw_28_pk = merge(iptv_nw_28, singlepack_28, all.y = F) %>%
-  unique() %>%
-  unite(combined, c('Code', 'Bouquet'), sep = "|")
-iptv_combo = merge(
-  iptv_nw_7_pk,
-  iptv_nw_14_pk,
-  by.x = "combined",
-  by.y = "combined",
-  all = T
-)
-iptv_combo = merge(
-  iptv_combo,
-  iptv_nw_21_pk,
-  by.x = "combined",
-  by.y = "combined",
-  all = T
-)
-iptv_combo = merge(iptv_combo, iptv_nw_28_pk, all = T) %>%
-  separate(combined, into = c("Code", "Bouquet"), sep = "\\|")
-iptv_combo[is.na(iptv_combo)] <- 0
-iptv_combo$No.of.Subs.On.7th.Day = as.numeric(iptv_combo$No.of.Subs.On.7th.Day)
-iptv_combo$No.of.Subs.On.14th.Day.14TH_DAY = as.numeric(
-  iptv_combo$No.of.Subs.On.14th.Day.14TH_DAY
-)
-iptv_combo$No.of.Subs.On.21st.Day = as.numeric(
-  iptv_combo$No.of.Subs.On.21st.Day
-)
-iptv_combo$No.of.Subs.On.28th.Day.28TH_DAY = as.numeric(
-  iptv_combo$No.of.Subs.On.28th.Day.28TH_DAY
-)
-iptv_combo = iptv_combo %>%
-  mutate(
-    Monthly.Subs.of.the.Channel = rowMeans(select(
-      iptv_combo,
-      starts_with("No.of")
-    ))
-  )
-
-iptv_combo_bouq = iptv_combo %>%
-  filter(X == 'Bouquet') %>%
-  select(
-    Broadcaster.Name,
-    Bouquet,
-    No.of.Subs.On.7th.Day,
-    No.of.Subs.On.14th.Day.14TH_DAY,
-    No.of.Subs.On.21st.Day,
-    No.of.Subs.On.28th.Day.28TH_DAY,
-    Monthly.Subs.of.the.Channel
-  )
-
-bc_name = iptv_combo_bouq %>%
-  select(Broadcaster.Name, Bouquet) %>%
-  distinct() %>%
-  na.omit()
-
-iptv_combo_bouq$No.of.Subs.On.7th.Day = as.numeric(
-  iptv_combo_bouq$No.of.Subs.On.7th.Day
-)
-iptv_combo_bouq$No.of.Subs.On.14th.Day.14TH_DAY = as.numeric(
-  iptv_combo_bouq$No.of.Subs.On.14th.Day.14TH_DAY
-)
-iptv_combo_bouq$No.of.Subs.On.21st.Day = as.numeric(
-  iptv_combo_bouq$No.of.Subs.On.21st.Day
-)
-iptv_combo_bouq$No.of.Subs.On.28th.Day.28TH_DAY = as.numeric(
-  iptv_combo_bouq$No.of.Subs.On.28th.Day.28TH_DAY
-)
-iptv_combo_bouq$Monthly.Subs.of.the.Channel = as.numeric(
-  iptv_combo_bouq$Monthly.Subs.of.the.Channel
+saveWorkbook(
+  wb4,
+  "Output/MSR_Report_LCO_CITY_Unique_Subs_August26.xlsx",
+  overwrite = TRUE
 )
 
-active_pivot = iptv_combo_bouq %>%
-  group_by(Bouquet) %>%
-  summarize(
-    'Active_7th' = sum(No.of.Subs.On.7th.Day),
-    'Active_14th' = sum(No.of.Subs.On.14th.Day.14TH_DAY),
-    'Active_21st' = sum(No.of.Subs.On.21st.Day),
-    'Active_28th' = sum(No.of.Subs.On.28th.Day.28TH_DAY),
-    'Average' = sum(Monthly.Subs.of.the.Channel)
-  )
-od_bq_rpt = merge(bc_name, active_pivot)
 
-# active_pivot_bq_pl = iptv_combo_bouq %>%
-#   group_by(Bouquet,Plan.Name) %>%
-#   summarize('Active_7th' = sum(No.of.Subs.On.7th.Day),'Active_14th' = sum(No.of.Subs.On.14th.Day.14TH_DAY),'Active_21st' = sum(No.of.Subs.On.21st.Day),
-#             'Active_28th' = sum(No.of.Subs.On.28th.Day.28TH_DAY),'Average' = sum(Monthly.Subs.of.the.Channel))
-# od_bq_rpt_pl = merge(bc_name,active_pivot_bq_pl)
 
-iptv_combo_ala = iptv_combo %>%
-  filter(X == 'Alacarte') %>%
-  select(
-    Broadcaster.Name,
-    Bouquet,
-    No.of.Subs.On.7th.Day,
-    No.of.Subs.On.14th.Day.14TH_DAY,
-    No.of.Subs.On.21st.Day,
-    No.of.Subs.On.28th.Day.28TH_DAY,
-    Monthly.Subs.of.the.Channel
-  )
-colnames(iptv_combo_ala)[2] <- 'Channel'
 
-bc_name = iptv_combo_ala %>%
-  select(Broadcaster.Name, Channel) %>%
-  distinct() %>%
-  na.omit()
 
-active_pivot = iptv_combo_ala %>%
-  group_by(Channel) %>%
-  summarize(
-    'Active_7th' = sum(No.of.Subs.On.7th.Day),
-    'Active_14th' = sum(No.of.Subs.On.14th.Day.14TH_DAY),
-    'Active_21st' = sum(No.of.Subs.On.21st.Day),
-    'Active_28th' = sum(No.of.Subs.On.28th.Day.28TH_DAY),
-    'Average' = sum(Monthly.Subs.of.the.Channel)
-  )
-od_al_rpt = merge(bc_name, active_pivot)
 
-# active_pivot_pl = iptv_combo_ala %>%
-#   group_by(Channel,Plan.Name) %>%
-#   summarize('Active_7th' = sum(No.of.Subs.On.7th.Day),'Active_14th' = sum(No.of.Subs.On.14th.Day.14TH_DAY),'Active_21st' = sum(No.of.Subs.On.21st.Day),
-#             'Active_28th' = sum(No.of.Subs.On.28th.Day.28TH_DAY),'Average' = sum(Monthly.Subs.of.the.Channel))
-# od_al_rpt_pl = merge(bc_name,active_pivot)
 
-##NTO report all
-write.xlsx(
-  as.data.frame(od_bq_rpt),
-  file = "Output/IPTV_MSR__all_July26.xlsx",
-  sheetName = "Bouquet",
-  row.names = FALSE
-)
-write.xlsx(
-  as.data.frame(od_al_rpt),
-  file = "Output/IPTV_MSR__all_July26.xlsx",
-  sheetName = "Alacarte",
-  append = TRUE,
-  row.names = FALSE
-)
-
-# ##NTO report all
-# write.xlsx(as.data.frame(od_bq_rpt_pl), file="Output/IPTV_MSR_Planwise_all_July26.xlsx", sheetName="Bouquet", row.names=FALSE)
-# write.xlsx(as.data.frame(od_al_rpt_pl), file="Output/IPTV_MSR_Planwise_all_July26.xlsx", sheetName="Alacarte", append=TRUE, row.names=FALSE)
-#
-
-####Weekly LCO wise Active customer for SITI ####
+###below part- not for main script- run ocassionaly if required ###
+###Weekly LCO wise Active customer for SITI ####
 lco_details = read.csv(file.choose())
 lco_details$Lco.Code <- gsub("'", "", lco_details$Lco.Code)
 lco_details <- lco_details %>% select(Lco.Code, Business.Name, City)
@@ -649,7 +610,7 @@ bq_report_area = bq_report_area %>%
     No.of.Subs.On.28th.Day,
     Average
   )
-write.csv(bq_report_area, "Weekly_Active_subs_July26.csv", row.names = F)
+write.csv(bq_report_area, "Weekly_Active_subs_August26.csv", row.names = F)
 
 
 ####plan name replacements if changes done####

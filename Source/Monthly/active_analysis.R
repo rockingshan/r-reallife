@@ -592,7 +592,7 @@ write.csv(dpo_count, "dpo_count.csv")
 write.csv(bc_count, "bouquet_count.csv")
 write.csv(alacarte_count, "alacarte_count.csv")
 
-####lco dpo pack and customer count####
+###lco dpo pack and customer count####
 ls_new_plan = subset(
   list_active,
   (grepl('^MBIL', list_active$PLAN_CODE, ignore.case = T))
@@ -607,7 +607,7 @@ all_pivot = list_active %>%
   summarise(Active_customer = n())
 all_lco = merge(all_pivot, plan_pivot, all.y = T, all.x = F)
 all_lco$DPO_Count[is.na(all_lco$DPO_Count)] <- 0
-write.csv(all_lco, "LCO_DPO_count_June26.csv")
+write.csv(all_lco, "LCO_DPO_count_July26.csv")
 
 
 ###old plans

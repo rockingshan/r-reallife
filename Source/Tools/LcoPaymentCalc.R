@@ -55,8 +55,8 @@ library(lubridate)
 # =============================================================================
 
 lcoCode  <- 'MD0030'       # LCO entity code to filter on
-end_date <- "2026-07-31"   # Mandatory: last contract end date to include (YYYY-MM-DD)
-start_date <- "2026-07-28"         # Optional: first contract end date to include (YYYY-MM-DD)
+end_date <- "2026-08-31"   # Mandatory: last contract end date to include (YYYY-MM-DD)
+start_date <- "2026-08-28"         # Optional: first contract end date to include (YYYY-MM-DD)
                            #           set to NULL to include everything up to end_date
 
 # =============================================================================
