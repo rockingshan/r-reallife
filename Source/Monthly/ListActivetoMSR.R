@@ -408,6 +408,23 @@ msrBouquet_bq_all$Bouquet[
   msrBouquet_bq_all$Bouquet == "Happy India Smart -Bangla 2.0"
 ] <- "Happy India Smart - Bangla 2.0"
 
+##rename bouquet/broadcaster names (old report name = new output name)
+bouquet_rename <- c(
+  "Bennet Coleman & Company Ltd" = "Times Horizon Private Limited",
+  "Sidharth Odia Pack-1" = "Sidharth Odia Pack",
+  "Odisha Tv Bouquet 1" = "Tarang Bouquet",
+  "Odisha Tv Bouqet 1" = "Tarang Bouquet",
+  "IN10 Value Pack" = "Epic Value Pack"
+)
+for (col in c("Broadcaster.Name", "Bouquet")) {
+  key <- str_squish(msrBouquet_bq_all[[col]])
+  msrBouquet_bq_all[[col]] <- ifelse(
+    key %in% names(bouquet_rename),
+    bouquet_rename[key],
+    msrBouquet_bq_all[[col]]
+  )
+}
+
 ##all bouqet count
 msrBouqRpt = msrBouquet_bq_all %>%
   group_by(Broadcaster.Name, Bouquet) %>%
@@ -483,6 +500,51 @@ msrAlacarte_final <- msrAlacarte_final %>%
       Broadcaster.Name == "Eenadu Television Pvt Ltd")
   )
 
+##rename alacarte channels (old report name = new output name)
+channel_rename <- c(
+  "BBC News" = "BBC World News",
+  "Cartoon Network HD +" = "Cartoon Network HD+",
+  "EuroSport Hd" = "EuroSport Hd",
+  "Epic" = "Epic TV",
+  "Gubbare" = "Epic Kids",
+  "Ishara TV" = "Epic Parivar",
+  "Cineplex HD" = "Colors Cineplex HD",
+  "CNBC Awaaz" = "CNBC Awaz",
+  "CNBC TV18 Prime HD" = "CNBC TV18 Prime",
+  "Disney" = "Disney Channel",
+  "History Tv 18" = "The History Channel",
+  "Nick HD" = "Nick HD+",
+  "NDTV Profit/ Prime" = "NDTV Profit",
+  "Sidharth Bhakti" = "Sidharth Utsav",
+  "Aath" = "Sony Aath",
+  "Bbc Earth" = "Sony Bbc Earth",
+  "Bbc Earth Hd" = "Sony Bbc Earth Hd",
+  "Marathi" = "Sony Marathi",
+  "Sony Sports Ten 3" = "Sony Sports Ten 3 Hindi",
+  "Sony Sports Ten 3 Hd" = "Sony Sports Ten 3 Hindi Hd",
+  "Yay" = "Sony Yay!",
+  "Gemini Movies" = "Sun Gemini Movies",
+  "Gemini TV" = "Sun Gemini TV",
+  "Surya Movies" = "Sun Surya Movies",
+  "Surya TV" = "Sun Surya TV",
+  "Udaya Movies" = "Sun Udaya Movies",
+  "Udaya TV" = "Sun Udaya TV",
+  "Prarthana" = "Prarthana Life",
+  "Times Now HD" = "Times Now World (HD)",
+  "Tn Navbharat Hd" = "Times Now Navbharat HD",
+  "& Xplor HD" = "& Xplore HD",
+  "24 Ghanta" = "Zee 24 Ghanta",
+  "Zee Salaam" = "Salaam TV",
+  "Zee Hindustan" = "Zee Bharat",
+  "Zee Delhi NCR" = "Zee Delhi NCR Haryana"
+)
+ch_key <- str_squish(msrAlacarte_final$Channel)
+msrAlacarte_final$Channel <- ifelse(
+  ch_key %in% names(channel_rename),
+  channel_rename[ch_key],
+  msrAlacarte_final$Channel
+)
+
 
 msrAlaRpt = msrAlacarte_final %>%
   group_by(Broadcaster.Name, Channel) %>%
@@ -524,7 +586,7 @@ writeData(wb1, "Bouquet", as.data.frame(msrBouqRpt))
 addWorksheet(wb1, "Alacarte")
 writeData(wb1, "Alacarte", as.data.frame(msrAlaRpt))
 
-saveWorkbook(wb1, "Output/MSR_Report_all_August26.xlsx", overwrite = TRUE)
+saveWorkbook(wb1, "Output/MSR_Report_all_November26.xlsx", overwrite = TRUE)
 
 
 # -------- Planwise --------
@@ -536,7 +598,7 @@ writeData(wb2, "Bouquet", as.data.frame(msrBouqRptPlan))
 addWorksheet(wb2, "Alacarte")
 writeData(wb2, "Alacarte", as.data.frame(msrAlaRptPlan))
 
-saveWorkbook(wb2, "Output/MSR_Report_Planwise_all_August26.xlsx", overwrite = TRUE)
+saveWorkbook(wb2, "Output/MSR_Report_Planwise_all_November26.xlsx", overwrite = TRUE)
 
 
 # -------- Areawise --------
@@ -548,7 +610,7 @@ writeData(wb3, "Area_Bouquet", as.data.frame(msrBouqAreaRpt))
 addWorksheet(wb3, "Area_Alacarte")
 writeData(wb3, "Area_Alacarte", as.data.frame(msrAlaAreaRpt))
 
-saveWorkbook(wb3, "Output/MSR_Report_Areawise_all_August26.xlsx", overwrite = TRUE)
+saveWorkbook(wb3, "Output/MSR_Report_Areawise_all_November26.xlsx", overwrite = TRUE)
 
 
 # -------- LCO_CITY-wise unique active subscribers --------
@@ -558,7 +620,7 @@ writeData(wb4, "LCO_CITY_Unique_Subs", as.data.frame(citySubscriberCounts))
 
 saveWorkbook(
   wb4,
-  "Output/MSR_Report_LCO_CITY_Unique_Subs_August26.xlsx",
+  "Output/MSR_Report_LCO_CITY_Unique_Subs_November26.xlsx",
   overwrite = TRUE
 )
 
@@ -610,7 +672,7 @@ bq_report_area = bq_report_area %>%
     No.of.Subs.On.28th.Day,
     Average
   )
-write.csv(bq_report_area, "Weekly_Active_subs_August26.csv", row.names = F)
+write.csv(bq_report_area, "Weekly_Active_subs_November26.csv", row.names = F)
 
 
 ####plan name replacements if changes done####

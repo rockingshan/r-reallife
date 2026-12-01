@@ -2,7 +2,7 @@ library(tidyverse)
 library(dplyr)
 
 inventory = read.csv(file.choose(new = F),colClasses = c(SERIAL_NUMBER="character")) ##inventory file
-customer_data = read.csv(file.choose(new = F)) ##customer master data
+customer_data = read.csv(file.choose(new = F),colClasses = c(Stb="character",Vc="character")) ##customer master data
 #lcoarea = read.csv(file.choose(new = F))
 ####work on all area inventory file
 
@@ -36,8 +36,19 @@ inv_cust_model_pv[is.na(inv_cust_model_pv)] <- 0
 inv_cust_model_pv = inv_cust_model_pv %>% mutate(Total = rowSums(across(where(is.numeric))))
 inv_cust_model_pv = merge(inv_cust_model_pv,lco_mas, by.x = 'ENTITY_CODE',by.y = 'Lco.Code')
 write.csv(inv_cust_model_pv,"Output/inv_cust_piMODELWISE.csv",row.names = F)
-##find customers with one hardware
 
+##find serial numbers for selected ENTITY_CODE|ITEM_DESCR combos
+lco_item_stb = trimws(readLines("~/Downloads/lco_item_stb.csv")) #no header, one combo per line
+lco_item_stb = lco_item_stb[lco_item_stb != ""]
+inv_cust_map = inv_cust_data %>% mutate(Combo = paste(ENTITY_CODE,ITEM_DESCR,sep = "|")) %>%
+  filter(Combo %in% lco_item_stb) %>% select(-Combo)
+cust_stb = customer_data %>% select(Customer.Number,First.Name,Last.Name,Stb,Vc,Mobile) %>%
+  mutate(Stb = trimws(Stb)) %>% filter(Stb != "") %>% unique()
+inv_cust_map = merge(inv_cust_map,cust_stb, by.x = "SERIAL_NUMBER",by.y = "Stb", all.x = T)
+write.csv(inv_cust_map,"Output/lco_item_stb_serials.csv",row.names = F)
+
+
+##find customers with one hardware
 inv_partial = inventory %>% group_by(CUSTOMER_NBR) %>% summarise(Hardware.Count = n())
 inv_partial = inv_partial %>% filter(Hardware.Count == 1)
 inv_partial = inv_partial %>% ungroup()
@@ -53,3 +64,10 @@ lcocust$Customer.Status <- gsub("A","Active",lcocust$Customer.Status)
 lcocust$Customer.Status <- gsub("I","Inactive",lcocust$Customer.Status)
 lcocust$Customer.Status <- gsub("N","Inactive",lcocust$Customer.Status)
 lcocust$Customer.Status[is.na(lcocust$Customer.Status)] <- 'In LCO Store'
+
+
+
+
+###HISTORICAL STOCK DETAILS###
+inventory = read.csv(file.choose(new = F),colClasses = c(SERIAL_NUMBER="character")) ##inventory file
+ACTIVE_INACTIVE_REPORT = read.csv(file.choose(new = F))
