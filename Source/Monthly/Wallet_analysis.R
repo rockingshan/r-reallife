@@ -239,3 +239,26 @@ write.csv(
 )
 
 
+
+####RTU customer-wise detail per LCO####
+rtu_suffix = sprintf(
+  "%s_%g",
+  month(today() - months(1), label = TRUE, abbr = F),
+  year(rollback(today()))
+)
+rtu_files = c()
+for (lcocode in unique(wallet_filt$Entity.Code)) {
+  rtu_cust = wallet_filt %>%
+    filter(Entity.Code == lcocode) %>%
+    group_by(Customer.Nbr, Customer.Name, Unique.Id) %>%
+    summarise(Total_Debit = round(sum(Amount.Debit), 2), .groups = "drop")
+  rtu_file = sprintf("Output/RTU_%s_Customer_Details_%s.csv", lcocode, rtu_suffix)
+  write.csv(rtu_cust, rtu_file, row.names = FALSE)
+  rtu_files = c(rtu_files, normalizePath(rtu_file))
+}
+zip(
+  zipfile = sprintf("Output/RTU_Customer_Details_%s", rtu_suffix),
+  files = rtu_files,
+  flags = " a -tzip -sdel",
+  zip = get_7zip_path()
+)
